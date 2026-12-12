@@ -1,0 +1,10 @@
+# Data mentah GEO, cache STRING, dan draf laporan/slide lokal tidak diunggah ke GitHub
+data_raw/
+report/
+
+# Berkas lokal RStudio / R
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj
