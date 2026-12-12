@@ -582,4 +582,803 @@ stopifnot(all(file.exists(fig_paths)), all(file.info(fig_paths)$size > 0))
 cat("Bagian A selesai. Grafik 300 DPI tersimpan di:", paste(fig_paths, collapse = ", "), "\n")
 
 # Bagian B: Jaringan PPI STRINGdb v12.0 & igraph (Anggota 2)
-# Diisi pada cabang feat/ppi-network setelah Bagian A dan data_processed/deseq_results.rds ter-merge ke main.
+
+required_pkgs_b <- c("STRINGdb", "igraph", "dplyr", "tidyr", "ggplot2", "ggrepel", "gridExtra")
+missing_pkgs_b <- required_pkgs_b[!vapply(required_pkgs_b, requireNamespace, logical(1), quietly = TRUE)]
+if (length(missing_pkgs_b) > 0L) {
+  stop(
+    "Paket R Bagian B belum terpasang: ", paste(missing_pkgs_b, collapse = ", "),
+    ". Pasang paket CRAN dengan install.packages() dan Bioconductor dengan BiocManager::install()."
+  )
+}
+
+suppressPackageStartupMessages({
+  library(STRINGdb)
+  library(igraph)
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(ggrepel)
+  library(gridExtra)
+})
+
+set.seed(2026)
+options(timeout = max(600, getOption("timeout")))
+
+string_cache_dir <- file.path("data_raw", "string_cache")
+dir.create(string_cache_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create("data_processed", recursive = TRUE, showWarnings = FALSE)
+dir.create("figures", recursive = TRUE, showWarnings = FALSE)
+
+# Pra-unduh berkas cache STRING v12.0 secara biner agar STRINGdb::downloadAbsentFile tidak korup di Windows.
+download_string_cache_if_missing <- function(url, dest, max_tries = 3L) {
+  if (file.exists(dest) && isTRUE(file.info(dest)$size > 0)) {
+    return(invisible(dest))
+  }
+  tmp <- paste0(dest, ".part")
+  on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
+  for (attempt in seq_len(max_tries)) {
+    ok <- tryCatch({
+      st <- utils::download.file(url = url, destfile = tmp, mode = "wb", quiet = FALSE)
+      st == 0L && file.exists(tmp) && isTRUE(file.info(tmp)$size > 0)
+    }, error = function(e) {
+      message("Percobaan unduh STRING ke-", attempt, " gagal: ", conditionMessage(e))
+      FALSE
+    })
+    if (ok) {
+      if (!file.rename(tmp, dest)) stop("Gagal memindahkan berkas cache STRING ke: ", dest)
+      return(invisible(dest))
+    }
+    Sys.sleep(2 * attempt)
+  }
+  stop("Gagal mengunduh berkas cache STRING dari: ", url)
+}
+
+# Baca langsung keluaran Bagian A dari disk agar kontrak antarmuka Bagian A -> Bagian B selalu eksplisit.
+deseq_path_b <- file.path("data_processed", "deseq_results.rds")
+if (!file.exists(deseq_path_b)) {
+  stop("Berkas data_processed/deseq_results.rds tidak ditemukan; jalankan Bagian A terlebih dahulu.")
+}
+deseq_for_ppi <- readRDS(deseq_path_b)
+
+req_cols_in <- c("gene_symbol", "gene_name", "baseMean", "log2FoldChange", "padj")
+if (!all(req_cols_in %in% names(deseq_for_ppi))) {
+  stop("Kolom wajib tidak lengkap di deseq_results.rds: ",
+       paste(setdiff(req_cols_in, names(deseq_for_ppi)), collapse = ", "))
+}
+
+deg_sig_all <- deseq_for_ppi[
+  !is.na(deseq_for_ppi$padj) &
+    !is.na(deseq_for_ppi$log2FoldChange) &
+    deseq_for_ppi$padj < 0.05 &
+    abs(deseq_for_ppi$log2FoldChange) >= 1 &
+    !is.na(deseq_for_ppi$gene_symbol) &
+    nzchar(deseq_for_ppi$gene_symbol) &
+    !grepl("^[0-9]+$", deseq_for_ppi$gene_symbol),
+  ,
+  drop = FALSE
+]
+deg_sig_all <- deg_sig_all[order(deg_sig_all$padj, -deg_sig_all$baseMean, deg_sig_all$gene_symbol), , drop = FALSE]
+deg_sig_all <- deg_sig_all[!duplicated(deg_sig_all$gene_symbol), , drop = FALSE]
+n_deg_total_ppi <- nrow(deg_sig_all)
+
+# Batasi masukan PPI pada Top 300 DEG ber-padj terkecil saat DEG > 300 agar graf tidak menjadi hairball.
+max_ppi_genes <- 300L
+deg_ppi_input <- if (n_deg_total_ppi > max_ppi_genes) {
+  utils::head(deg_sig_all, max_ppi_genes)
+} else {
+  deg_sig_all
+}
+deg_ppi_input$direction <- ifelse(deg_ppi_input$log2FoldChange >= 1, "Up-regulated", "Down-regulated")
+rownames(deg_ppi_input) <- NULL
+
+n_input_up <- sum(deg_ppi_input$direction == "Up-regulated")
+n_input_down <- sum(deg_ppi_input$direction == "Down-regulated")
+cat(sprintf(
+  "Seleksi Masukan PPI (B1): %d dari %d DEG signifikan dipilih (Up=%d, Down=%d, padj maks=%.3e)\n",
+  nrow(deg_ppi_input), n_deg_total_ppi, n_input_up, n_input_down, max(deg_ppi_input$padj)
+))
+
+string_cache_urls <- c(
+  "https://stringdb-downloads.org/download/protein.info.v12.0/9606.protein.info.v12.0.txt.gz",
+  "https://stringdb-downloads.org/download/protein.aliases.v12.0/9606.protein.aliases.v12.0.txt.gz",
+  "https://stringdb-downloads.org/download/stream/protein.links.v12.0/9606.protein.links.v12.0.min400.txt.gz"
+)
+for (u in string_cache_urls) {
+  download_string_cache_if_missing(u, file.path(string_cache_dir, basename(u)))
+}
+
+string_db <- STRINGdb::STRINGdb$new(
+  version = "12.0",
+  species = 9606,
+  score_threshold = 400,
+  network_type = "full",
+  input_directory = string_cache_dir
+)
+
+mapped_raw <- string_db$map(deg_ppi_input, "gene_symbol", removeUnmappedRows = TRUE, quiet = TRUE)
+mapped_raw <- mapped_raw[!is.na(mapped_raw$STRING_id) & nzchar(mapped_raw$STRING_id), , drop = FALSE]
+mapped_raw <- mapped_raw[order(mapped_raw$padj, -mapped_raw$baseMean, mapped_raw$gene_symbol, mapped_raw$STRING_id), , drop = FALSE]
+mapped_df <- mapped_raw[!duplicated(mapped_raw$gene_symbol) & !duplicated(mapped_raw$STRING_id), , drop = FALSE]
+rownames(mapped_df) <- NULL
+
+mapping_rate_pct <- round(100 * nrow(mapped_df) / nrow(deg_ppi_input), 1)
+unmapped_syms <- setdiff(deg_ppi_input$gene_symbol, mapped_df$gene_symbol)
+n_unmapped_ig <- sum(grepl("^IG[HKL][VDJCGAME]", unmapped_syms))
+n_unmapped_loc <- sum(grepl("^LOC[0-9]", unmapped_syms))
+cat(sprintf(
+  "Pemetaan STRING v12.0 (B2): %d/%d simbol HGNC terpetakan unik 1-ke-1 (%.1f%%) | Tak terpetakan: %d (segmen IG=%d, LOC=%d)\n",
+  nrow(mapped_df), nrow(deg_ppi_input), mapping_rate_pct, length(unmapped_syms), n_unmapped_ig, n_unmapped_loc
+))
+
+interactions_raw <- string_db$get_interactions(mapped_df$STRING_id)
+interactions_raw <- interactions_raw[
+  !is.na(interactions_raw$combined_score) &
+    interactions_raw$combined_score >= 400 &
+    interactions_raw$from %in% mapped_df$STRING_id &
+    interactions_raw$to %in% mapped_df$STRING_id,
+  ,
+  drop = FALSE
+]
+
+id_to_symbol <- stats::setNames(mapped_df$gene_symbol, mapped_df$STRING_id)
+edges_raw_df <- data.frame(
+  a = unname(id_to_symbol[interactions_raw$from]),
+  b = unname(id_to_symbol[interactions_raw$to]),
+  combined_score = as.numeric(interactions_raw$combined_score),
+  stringsAsFactors = FALSE
+)
+# Hapus self-loop dan satukan sisi bolak-balik (A-B / B-A) dengan skor maksimum.
+edges_raw_df <- edges_raw_df[!is.na(edges_raw_df$a) & !is.na(edges_raw_df$b) & edges_raw_df$a != edges_raw_df$b, , drop = FALSE]
+edges_raw_df$from_symbol <- pmin(edges_raw_df$a, edges_raw_df$b)
+edges_raw_df$to_symbol <- pmax(edges_raw_df$a, edges_raw_df$b)
+
+edges_full_df <- edges_raw_df %>%
+  dplyr::group_by(from_symbol, to_symbol) %>%
+  dplyr::summarise(combined_score = max(combined_score), .groups = "drop") %>%
+  dplyr::arrange(dplyr::desc(combined_score), from_symbol, to_symbol) %>%
+  as.data.frame(stringsAsFactors = FALSE)
+
+# Pertahankan nama kolom skor sebagai combined_score (bukan weight) agar igraph tidak menafsirkannya sebagai jarak.
+vertex_meta <- data.frame(
+  gene_symbol = mapped_df$gene_symbol,
+  string_id = mapped_df$STRING_id,
+  gene_name = mapped_df$gene_name,
+  log2FoldChange = as.numeric(mapped_df$log2FoldChange),
+  padj = as.numeric(mapped_df$padj),
+  direction = mapped_df$direction,
+  stringsAsFactors = FALSE
+)
+
+g_full <- igraph::graph_from_data_frame(d = edges_full_df, directed = FALSE, vertices = vertex_meta)
+stopifnot(igraph::is_simple(g_full))
+
+comp_full <- igraph::components(g_full)
+lcc_id <- which.max(comp_full$csize)
+g_lcc <- igraph::induced_subgraph(g_full, which(comp_full$membership == lcc_id))
+stopifnot(igraph::is_simple(g_lcc), igraph::is_connected(g_lcc))
+
+n_nodes_full <- igraph::vcount(g_full)
+n_edges_full <- igraph::ecount(g_full)
+n_isolated_full <- sum(igraph::degree(g_full) == 0L)
+n_connected_full <- n_nodes_full - n_isolated_full
+n_nodes_lcc <- igraph::vcount(g_lcc)
+n_edges_lcc <- igraph::ecount(g_lcc)
+density_lcc <- as.numeric(igraph::edge_density(g_lcc, loops = FALSE))
+lcc_coverage_mapped_pct <- round(100 * n_nodes_lcc / n_nodes_full, 1)
+lcc_coverage_connected_pct <- round(100 * n_nodes_lcc / max(1L, n_connected_full), 1)
+lcc_edge_coverage_pct <- round(100 * n_edges_lcc / max(1L, n_edges_full), 1)
+
+# Pakai weights = NA karena combined_score adalah kemiripan (makin tinggi makin kuat), bukan jarak lintasan.
+deg_lcc <- as.integer(igraph::degree(g_lcc))
+bet_raw <- as.numeric(igraph::betweenness(g_lcc, directed = FALSE, weights = NA, normalized = FALSE))
+bet_norm <- as.numeric(igraph::betweenness(g_lcc, directed = FALSE, weights = NA, normalized = TRUE))
+clo_lcc <- as.numeric(igraph::closeness(g_lcc, weights = NA, normalized = TRUE))
+
+q75_degree <- as.numeric(stats::quantile(deg_lcc, probs = 0.75, names = FALSE))
+q75_betweenness <- as.numeric(stats::quantile(bet_raw, probs = 0.75, names = FALSE))
+
+node_role_lcc <- ifelse(
+  deg_lcc >= q75_degree & bet_raw >= q75_betweenness, "Hub & Bottleneck",
+  ifelse(
+    deg_lcc >= q75_degree, "Hub",
+    ifelse(bet_raw >= q75_betweenness, "Bottleneck", "Perifer")
+  )
+)
+
+# Kunci seed tepat sebelum Fruchterman-Reingold agar koordinat PDF dan R Shiny identik.
+set.seed(2026)
+fr_coords <- igraph::layout_with_fr(g_lcc, weights = NA)
+
+nodes_df <- data.frame(
+  string_id = as.character(igraph::V(g_lcc)$string_id),
+  gene_symbol = as.character(igraph::V(g_lcc)$name),
+  gene_name = as.character(igraph::V(g_lcc)$gene_name),
+  log2FoldChange = as.numeric(igraph::V(g_lcc)$log2FoldChange),
+  padj = as.numeric(igraph::V(g_lcc)$padj),
+  direction = as.character(igraph::V(g_lcc)$direction),
+  degree = deg_lcc,
+  betweenness = bet_raw,
+  betweenness_norm = bet_norm,
+  closeness = clo_lcc,
+  node_role = as.character(node_role_lcc),
+  layout_x = as.numeric(fr_coords[, 1]),
+  layout_y = as.numeric(fr_coords[, 2]),
+  stringsAsFactors = FALSE
+)
+nodes_df <- nodes_df[order(-nodes_df$degree, -nodes_df$betweenness, nodes_df$padj, nodes_df$gene_symbol), , drop = FALSE]
+rownames(nodes_df) <- NULL
+
+edges_lcc_raw <- igraph::as_data_frame(g_lcc, what = "edges")
+edges_df <- data.frame(
+  from_symbol = pmin(as.character(edges_lcc_raw$from), as.character(edges_lcc_raw$to)),
+  to_symbol = pmax(as.character(edges_lcc_raw$from), as.character(edges_lcc_raw$to)),
+  combined_score = as.numeric(edges_lcc_raw$combined_score),
+  stringsAsFactors = FALSE
+)
+edges_df <- edges_df[order(-edges_df$combined_score, edges_df$from_symbol, edges_df$to_symbol), , drop = FALSE]
+rownames(edges_df) <- NULL
+
+n_edges_high_conf_700 <- sum(edges_df$combined_score >= 700)
+n_hub_bottleneck <- sum(nodes_df$node_role == "Hub & Bottleneck")
+n_hub_only <- sum(nodes_df$node_role == "Hub")
+n_bottleneck_only <- sum(nodes_df$node_role == "Bottleneck")
+n_perifer <- sum(nodes_df$node_role == "Perifer")
+
+cat(sprintf(
+  "Topologi LCC (B3-B4): V=%d (%.1f%% terpetakan, %.1f%% terhubung), E=%d (E>=700: %d), D=%.4f | Q75 deg=%.2f, bet=%.2f | Peran: Core=%d, Hub=%d, Bottleneck=%d, Perifer=%d\n",
+  n_nodes_lcc, lcc_coverage_mapped_pct, lcc_coverage_connected_pct,
+  n_edges_lcc, n_edges_high_conf_700, density_lcc, q75_degree, q75_betweenness,
+  n_hub_bottleneck, n_hub_only, n_bottleneck_only, n_perifer
+))
+
+# Kurasi pemetaan 4 sumbu imunopatologi dengue (Bab 4.4) berbasis anotasi fungsional HGNC pada LCC.
+axis_lookup <- list(
+  "Aktivasi Neutrofil & NETs" = c(
+    "CEACAM8", "LTF", "CTSG", "LCN2", "ELANE", "MMP8", "PGLYRP1", "DEFA4",
+    "OLFM4", "AZU1", "DEFA1", "DEFA1B", "DEFA3", "PRTN3", "CEACAM6",
+    "CXCR1", "CXCR2", "MS4A3", "ORM1", "MPO", "S100A8", "S100A9"
+  ),
+  "Pensinyalan Interferon (ISG)" = c(
+    "IRF1", "SLC15A4", "STAT1", "ISG15", "MX1", "MX2", "IFI44L",
+    "OAS1", "OAS2", "OAS3", "IFIT1", "IFIT3", "IRF7"
+  ),
+  "Badai Sitokin & Inflamasi" = c(
+    "ITGAX", "CEBPB", "ZFP36", "NOD2", "HBEGF", "MAFB", "FOSL1",
+    "CCR1", "NFKBIE", "OSM", "TNFRSF12A", "TNFRSF10C", "DUSP6",
+    "IL6", "TNF", "IL1B", "CCL2", "CXCL10", "CD163"
+  ),
+  "Plasmablas & Memori Sel T" = c(
+    "BCL6", "CD27", "SDC1", "CD79A", "MZB1", "TNFRSF17", "CD79B",
+    "POU2AF1", "CD24", "TCF3", "TXNDC5", "LCP2", "IGLL5", "TNFRSF13B",
+    "ITGAE", "S1PR1", "IGHV3-11", "DERL3", "BHLHA15", "BCL7A", "ITM2C",
+    "JCHAIN", "IGHG1", "CDK1", "MKI67"
+  )
+)
+
+assign_immune_axis <- function(symbols) {
+  out <- rep("Lainnya / Sinyal Transkripsi", length(symbols))
+  for (ax in names(axis_lookup)) {
+    out[symbols %in% axis_lookup[[ax]]] <- ax
+  }
+  out
+}
+
+nodes_annotated <- nodes_df
+nodes_annotated$immune_axis <- assign_immune_axis(nodes_annotated$gene_symbol)
+
+top_hubs_df <- nodes_annotated %>%
+  dplyr::arrange(dplyr::desc(degree), dplyr::desc(betweenness), padj, gene_symbol) %>%
+  dplyr::slice_head(n = min(15L, nrow(nodes_annotated))) %>%
+  dplyr::mutate(rank_hub = dplyr::row_number()) %>%
+  dplyr::select(
+    rank_hub, gene_symbol, gene_name, log2FoldChange, padj, direction,
+    degree, betweenness, betweenness_norm, closeness, node_role, immune_axis
+  ) %>%
+  as.data.frame(stringsAsFactors = FALSE)
+
+top_bottlenecks_df <- nodes_annotated %>%
+  dplyr::arrange(dplyr::desc(betweenness), dplyr::desc(degree), padj, gene_symbol) %>%
+  dplyr::slice_head(n = min(15L, nrow(nodes_annotated))) %>%
+  dplyr::mutate(rank_bottleneck = dplyr::row_number()) %>%
+  dplyr::select(
+    rank_bottleneck, gene_symbol, gene_name, log2FoldChange, padj, direction,
+    degree, betweenness, betweenness_norm, closeness, node_role, immune_axis
+  ) %>%
+  as.data.frame(stringsAsFactors = FALSE)
+
+hub_rank_map <- stats::setNames(
+  seq_len(nrow(nodes_annotated)),
+  nodes_annotated$gene_symbol[order(-nodes_annotated$degree, -nodes_annotated$betweenness, nodes_annotated$padj, nodes_annotated$gene_symbol)]
+)
+bet_rank_map <- stats::setNames(
+  seq_len(nrow(nodes_annotated)),
+  nodes_annotated$gene_symbol[order(-nodes_annotated$betweenness, -nodes_annotated$degree, nodes_annotated$padj, nodes_annotated$gene_symbol)]
+)
+
+core_hub_bottleneck_df <- nodes_annotated %>%
+  dplyr::filter(node_role == "Hub & Bottleneck") %>%
+  dplyr::mutate(
+    rank_hub = unname(hub_rank_map[gene_symbol]),
+    rank_bottleneck = unname(bet_rank_map[gene_symbol])
+  ) %>%
+  dplyr::arrange(dplyr::desc(degree), dplyr::desc(betweenness), padj, gene_symbol) %>%
+  dplyr::mutate(rank_core = dplyr::row_number()) %>%
+  dplyr::select(
+    rank_core, rank_hub, rank_bottleneck, gene_symbol, gene_name,
+    log2FoldChange, padj, direction, degree, betweenness,
+    betweenness_norm, closeness, node_role, immune_axis
+  ) %>%
+  as.data.frame(stringsAsFactors = FALSE)
+
+axis_relevance <- c(
+  "Aktivasi Neutrofil & NETs" = "Klaster hub padat granula neutrofil/NETs naik kuat pada DHF/DSS; relevan sebagai kandidat penanda risiko kerusakan endotel dan kebocoran plasma (SDG 3).",
+  "Pensinyalan Interferon (ISG)" = "Regulator interferon IRF1 turun di DHF/DSS (lebih tinggi di DF) dan menduduki peran pure bottleneck jembatan antar-jalur; efektor ISG hilir (IFIT3, MX2, OAS3, ISG15) signifikan di luar potongan Top 300.",
+  "Badai Sitokin & Inflamasi" = "Regulator mieloid dan pengendali inflamasi (ITGAX, CEBPB, ZFP36, NOD2, NFKBIE) turun di DHF/DSS dan mendominasi simpul bottleneck penghubung modul imun bawaan ke adaptif.",
+  "Plasmablas & Memori Sel T" = "Penurunan represor BCL6 (bottleneck tertinggi) beriringan dengan lonjakan hub-bottleneck plasmablas (CD27, SDC1, CD79A, MZB1, TNFRSF17), konsisten dengan ekspansi sel plasma pada infeksi dengue berat."
+)
+
+axis_order <- names(axis_lookup)
+axis_stats <- nodes_annotated %>%
+  dplyr::filter(immune_axis %in% axis_order) %>%
+  dplyr::group_by(immune_axis) %>%
+  dplyr::summarise(
+    n_lcc_genes = dplyr::n(),
+    n_core_hub_bottleneck = sum(node_role == "Hub & Bottleneck"),
+    n_hub_only = sum(node_role == "Hub"),
+    n_bottleneck_only = sum(node_role == "Bottleneck"),
+    n_up_lcc = sum(direction == "Up-regulated"),
+    n_down_lcc = sum(direction == "Down-regulated"),
+    core_genes = paste(gene_symbol[node_role == "Hub & Bottleneck"], collapse = ", "),
+    key_lcc_genes = paste(gene_symbol[node_role != "Perifer"], collapse = ", "),
+    .groups = "drop"
+  )
+
+pathway_summary_df <- data.frame(immune_axis = axis_order, stringsAsFactors = FALSE) %>%
+  dplyr::left_join(axis_stats, by = "immune_axis") %>%
+  tidyr::replace_na(list(
+    n_lcc_genes = 0L, n_core_hub_bottleneck = 0L, n_hub_only = 0L,
+    n_bottleneck_only = 0L, n_up_lcc = 0L, n_down_lcc = 0L,
+    core_genes = "", key_lcc_genes = ""
+  )) %>%
+  dplyr::mutate(
+    core_genes = ifelse(nzchar(core_genes), core_genes, "Tidak ada di irisan Core"),
+    key_lcc_genes = ifelse(nzchar(key_lcc_genes), key_lcc_genes, "Tidak ada non-perifer"),
+    dominant_direction = ifelse(
+      n_up_lcc > n_down_lcc, "Up-regulated di DHF/DSS",
+      ifelse(n_down_lcc > n_up_lcc, "Down-regulated di DHF/DSS (lebih tinggi di DF)", "Campuran")
+    ),
+    clinical_relevance = unname(axis_relevance[immune_axis])
+  ) %>%
+  as.data.frame(stringsAsFactors = FALSE)
+
+graph_stats <- list(
+  string_version = "12.0",
+  species_taxon = 9606L,
+  network_type = "full",
+  score_threshold = 400L,
+  n_deg_total = as.integer(n_deg_total_ppi),
+  n_deg_input = as.integer(nrow(deg_ppi_input)),
+  n_deg_input_up = as.integer(n_input_up),
+  n_deg_input_down = as.integer(n_input_down),
+  n_mapped = as.integer(nrow(mapped_df)),
+  n_unmapped = as.integer(length(unmapped_syms)),
+  mapping_rate_pct = mapping_rate_pct,
+  n_nodes_full = as.integer(n_nodes_full),
+  n_edges_full = as.integer(n_edges_full),
+  n_components = as.integer(comp_full$no),
+  n_isolated_full = as.integer(n_isolated_full),
+  n_nodes_lcc = as.integer(n_nodes_lcc),
+  n_edges_lcc = as.integer(n_edges_lcc),
+  n_edges_high_conf_700 = as.integer(n_edges_high_conf_700),
+  lcc_coverage_mapped_pct = lcc_coverage_mapped_pct,
+  lcc_coverage_connected_pct = lcc_coverage_connected_pct,
+  lcc_edge_coverage_pct = lcc_edge_coverage_pct,
+  density_lcc = round(density_lcc, 4),
+  q75_degree = q75_degree,
+  q75_betweenness = round(q75_betweenness, 2),
+  n_hub_bottleneck = as.integer(n_hub_bottleneck),
+  n_hub_only = as.integer(n_hub_only),
+  n_bottleneck_only = as.integer(n_bottleneck_only),
+  n_perifer = as.integer(n_perifer),
+  top_hub_symbol = top_hubs_df$gene_symbol[1],
+  top_bottleneck_symbol = top_bottlenecks_df$gene_symbol[1]
+)
+
+ppi_network <- list(
+  nodes_df = nodes_df,
+  edges_df = edges_df,
+  graph_stats = graph_stats
+)
+ppi_hub_summary <- list(
+  top_hubs_df = top_hubs_df,
+  top_bottlenecks_df = top_bottlenecks_df,
+  core_hub_bottleneck_df = core_hub_bottleneck_df,
+  pathway_summary_df = pathway_summary_df
+)
+
+rds_ppi_net <- file.path("data_processed", "ppi_network.rds")
+rds_ppi_hub <- file.path("data_processed", "ppi_hub_summary.rds")
+saveRDS(ppi_network, rds_ppi_net, compress = "xz")
+saveRDS(ppi_hub_summary, rds_ppi_hub, compress = "xz")
+
+# Verifikasi kontrak skema 2 berkas .rds Bagian B (Bab 6.2) dari disk sebelum ekspor grafik.
+verify_bagian_b_rds <- function(net_path, hub_path) {
+  net <- readRDS(net_path)
+  hub <- readRDS(hub_path)
+
+  req_node_cols <- c(
+    "string_id", "gene_symbol", "gene_name", "log2FoldChange", "padj", "direction",
+    "degree", "betweenness", "betweenness_norm", "closeness", "node_role",
+    "layout_x", "layout_y"
+  )
+  req_edge_cols <- c("from_symbol", "to_symbol", "combined_score")
+  req_hub_names <- c("top_hubs_df", "top_bottlenecks_df", "core_hub_bottleneck_df", "pathway_summary_df")
+
+  no_forbidden_class <- function(x) {
+    !isS4(x) && !inherits(x, c("igraph", "STRINGdb", "DESeqDataSet", "DESeqTransform"))
+  }
+
+  stopifnot(
+    is.list(net),
+    no_forbidden_class(net),
+    identical(names(net), c("nodes_df", "edges_df", "graph_stats")),
+    identical(class(net$nodes_df), "data.frame"),
+    identical(names(net$nodes_df), req_node_cols),
+    nrow(net$nodes_df) > 0L,
+    !anyNA(net$nodes_df),
+    !anyDuplicated(net$nodes_df$gene_symbol),
+    !anyDuplicated(net$nodes_df$string_id),
+    all(is.finite(net$nodes_df$degree)),
+    all(is.finite(net$nodes_df$betweenness)),
+    all(is.finite(net$nodes_df$betweenness_norm)),
+    all(is.finite(net$nodes_df$closeness)),
+    all(is.finite(net$nodes_df$layout_x)),
+    all(is.finite(net$nodes_df$layout_y)),
+
+    identical(class(net$edges_df), "data.frame"),
+    identical(names(net$edges_df), req_edge_cols),
+    nrow(net$edges_df) > 0L,
+    !anyNA(net$edges_df),
+    all(net$edges_df$from_symbol != net$edges_df$to_symbol),
+    all(net$edges_df$from_symbol %in% net$nodes_df$gene_symbol),
+    all(net$edges_df$to_symbol %in% net$nodes_df$gene_symbol),
+    all(net$edges_df$combined_score >= 400),
+    is.list(net$graph_stats),
+    no_forbidden_class(net$graph_stats),
+
+    is.list(hub),
+    no_forbidden_class(hub),
+    identical(names(hub), req_hub_names),
+    all(vapply(hub, function(df) identical(class(df), "data.frame") && no_forbidden_class(df), logical(1))),
+    nrow(hub$top_hubs_df) == 15L,
+    nrow(hub$top_bottlenecks_df) == 15L,
+    nrow(hub$core_hub_bottleneck_df) == sum(net$nodes_df$node_role == "Hub & Bottleneck"),
+    nrow(hub$pathway_summary_df) == 4L,
+    !anyNA(hub$top_hubs_df),
+    !anyNA(hub$top_bottlenecks_df),
+    !anyNA(hub$core_hub_bottleneck_df),
+    !anyNA(hub$pathway_summary_df),
+
+    file.info(net_path)$size < 400 * 1024,
+    file.info(hub_path)$size < 150 * 1024,
+    sum(file.info(list.files("data_processed", pattern = "\\.rds$", full.names = TRUE))$size) < 15 * 1024^2
+  )
+
+  cat(sprintf(
+    "Kontrak 2 berkas .rds Bagian B lulus: ppi_network=%.1f KB, ppi_hub_summary=%.1f KB (total data_processed=%.1f KB)\n",
+    file.info(net_path)$size / 1024,
+    file.info(hub_path)$size / 1024,
+    sum(file.info(list.files("data_processed", pattern = "\\.rds$", full.names = TRUE))$size) / 1024
+  ))
+}
+
+verify_bagian_b_rds(rds_ppi_net, rds_ppi_hub)
+
+col_navy_b <- "#142B44"
+col_crimson_b <- "#9B2226"
+col_grey_b <- "#8B96A0"
+col_amber_b <- "#D97706"
+
+# Bangun segmen sisi untuk fig04 memakai koordinat Fruchterman-Reingold deterministik.
+coord_map <- nodes_df[, c("gene_symbol", "layout_x", "layout_y"), drop = FALSE]
+edge_plot_df <- edges_df %>%
+  dplyr::left_join(coord_map, by = c("from_symbol" = "gene_symbol")) %>%
+  dplyr::rename(x = layout_x, y = layout_y) %>%
+  dplyr::left_join(coord_map, by = c("to_symbol" = "gene_symbol")) %>%
+  dplyr::rename(xend = layout_x, yend = layout_y) %>%
+  dplyr::mutate(
+    conf_tier = factor(
+      ifelse(combined_score >= 700, "Keyakinan Tinggi (>= 700)", "Keyakinan Sedang (400-699)"),
+      levels = c("Keyakinan Sedang (400-699)", "Keyakinan Tinggi (>= 700)")
+    )
+  )
+
+role_levels <- c("Hub & Bottleneck", "Hub", "Bottleneck", "Perifer")
+node_plot_df <- nodes_df %>%
+  dplyr::mutate(
+    direction = factor(direction, levels = c("Up-regulated", "Down-regulated")),
+    node_role = factor(node_role, levels = role_levels),
+    role_border = ifelse(node_role == "Hub & Bottleneck", col_amber_b, "#FFFFFF"),
+    role_stroke = ifelse(node_role == "Hub & Bottleneck", 1.4, 0.65)
+  )
+
+# Gambar simpul non-core dulu lalu core di atas agar simpul kunci selalu tampak paling depan.
+node_draw_order <- node_plot_df[order(node_plot_df$node_role == "Hub & Bottleneck", node_plot_df$degree), , drop = FALSE]
+core_label_df <- node_plot_df[node_plot_df$node_role == "Hub & Bottleneck", , drop = FALSE]
+
+fig04_path <- file.path("figures", "fig04_ppi_network_hubs.png")
+p_ppi_net <- ggplot2::ggplot() +
+  ggplot2::geom_segment(
+    data = edge_plot_df[edge_plot_df$conf_tier == "Keyakinan Sedang (400-699)", , drop = FALSE],
+    ggplot2::aes(x = x, y = y, xend = xend, yend = yend),
+    color = "#CBD5E1", linewidth = 0.35, alpha = 0.55
+  ) +
+  ggplot2::geom_segment(
+    data = edge_plot_df[edge_plot_df$conf_tier == "Keyakinan Tinggi (>= 700)", , drop = FALSE],
+    ggplot2::aes(x = x, y = y, xend = xend, yend = yend),
+    color = "#64748B", linewidth = 0.55, alpha = 0.72
+  ) +
+  ggplot2::geom_point(
+    data = node_draw_order,
+    ggplot2::aes(x = layout_x, y = layout_y, fill = direction, size = degree, shape = node_role),
+    color = node_draw_order$role_border,
+    stroke = node_draw_order$role_stroke,
+    alpha = 0.94
+  ) +
+  ggrepel::geom_label_repel(
+    data = core_label_df,
+    ggplot2::aes(x = layout_x, y = layout_y, label = gene_symbol, color = direction),
+    size = 3.2,
+    fontface = "bold.italic",
+    fill = grDevices::adjustcolor("#FFFFFF", alpha.f = 0.9),
+    label.size = 0.25,
+    label.padding = grid::unit(0.16, "lines"),
+    box.padding = 0.5,
+    point.padding = 0.4,
+    force = 2.5,
+    min.segment.length = 0.05,
+    segment.color = "#475569",
+    segment.size = 0.35,
+    max.overlaps = Inf,
+    show.legend = FALSE,
+    seed = 2026
+  ) +
+  ggplot2::scale_fill_manual(
+    name = "Arah Regulasi (DHF/DSS vs DF)",
+    values = c("Up-regulated" = col_crimson_b, "Down-regulated" = col_navy_b),
+    guide = ggplot2::guide_legend(
+      order = 1,
+      override.aes = list(shape = 21, size = 4.2, color = "#FFFFFF", stroke = 0.6)
+    )
+  ) +
+  ggplot2::scale_color_manual(
+    values = c("Up-regulated" = col_crimson_b, "Down-regulated" = col_navy_b),
+    guide = "none"
+  ) +
+  ggplot2::scale_shape_manual(
+    name = "Peran Topologi (Q75)",
+    limits = role_levels,
+    values = c("Hub & Bottleneck" = 21, "Hub" = 24, "Bottleneck" = 22, "Perifer" = 21),
+    guide = ggplot2::guide_legend(
+      order = 2,
+      override.aes = list(
+        size = c(4.6, 3.8, 3.8, 3.0),
+        fill = c("#64748B", "#64748B", "#64748B", "#CBD5E1"),
+        color = c(col_amber_b, "#1E293B", "#1E293B", "#475569"),
+        stroke = c(1.4, 0.7, 0.7, 0.6)
+      )
+    )
+  ) +
+  ggplot2::scale_size_continuous(
+    name = "Derajat (Degree)",
+    range = c(2.4, 9.2),
+    breaks = c(2, 6, 12, 18),
+    guide = ggplot2::guide_legend(
+      order = 3,
+      override.aes = list(shape = 21, fill = "#64748B", color = "#FFFFFF", stroke = 0.6)
+    )
+  ) +
+  ggplot2::labs(
+    title = "Jaringan Interaksi Protein (PPI) Largest Connected Component Dengue Berat",
+    subtitle = sprintf(
+      "STRING v12.0 (Homo sapiens, skor >= 400) | LCC: %d simpul, %d sisi (%d skor >= 700), D = %s\nLabel kotak miring: %d gen Core Hub & Bottleneck (lingkar emas)",
+      n_nodes_lcc, n_edges_lcc, n_edges_high_conf_700,
+      gsub("\\.", ",", sprintf("%.4f", density_lcc)),
+      nrow(core_label_df)
+    ),
+    caption = "Tata letak Fruchterman-Reingold (set.seed = 2026). Garis gelap: skor STRING >= 700; garis terang: skor 400-699."
+  ) +
+  ggplot2::coord_equal(clip = "off") +
+  ggplot2::theme_void(base_size = 11) +
+  ggplot2::theme(
+    plot.title.position = "plot",
+    plot.caption.position = "plot",
+    plot.title = ggplot2::element_text(face = "bold", color = col_navy_b, size = 13, margin = ggplot2::margin(b = 4)),
+    plot.subtitle = ggplot2::element_text(size = 9.2, color = "#475569", lineheight = 1.2, margin = ggplot2::margin(b = 8)),
+    plot.caption = ggplot2::element_text(size = 8.4, color = "#64748B", hjust = 0, margin = ggplot2::margin(t = 8)),
+    plot.margin = ggplot2::margin(14, 18, 12, 18),
+    legend.position = "bottom",
+    legend.box = "vertical",
+    legend.title = ggplot2::element_text(size = 9, face = "bold", color = col_navy_b),
+    legend.text = ggplot2::element_text(size = 8.6, color = "#334155")
+  )
+
+ggplot2::ggsave(fig04_path, plot = p_ppi_net, width = 9.2, height = 7.8, dpi = 300, bg = "white")
+
+# Panel fig05: kuadran Degree vs Betweenness (kiri) + Top-10 Hub dan Top-10 Bottleneck (kanan).
+fig05_path <- file.path("figures", "fig05_centrality_hub_bottleneck.png")
+
+quad_label_syms <- unique(c(
+  core_hub_bottleneck_df$gene_symbol,
+  "IRF1", "CEBPB", "SNAI1", "ELANE", "LCN2"
+))
+quad_label_df <- node_plot_df[node_plot_df$gene_symbol %in% quad_label_syms, , drop = FALSE]
+
+x_max_q <- max(node_plot_df$degree) + 2.2
+y_max_q <- max(node_plot_df$betweenness) * 1.14
+
+p_quadrant <- ggplot2::ggplot(node_draw_order, ggplot2::aes(x = degree, y = betweenness)) +
+  ggplot2::annotate(
+    "rect",
+    xmin = q75_degree, xmax = Inf, ymin = q75_betweenness, ymax = Inf,
+    fill = "#FEF3C7", alpha = 0.45
+  ) +
+  ggplot2::geom_vline(xintercept = q75_degree, linetype = "dashed", color = "#475569", linewidth = 0.45) +
+  ggplot2::geom_hline(yintercept = q75_betweenness, linetype = "dashed", color = "#475569", linewidth = 0.45) +
+  ggplot2::annotate(
+    "text",
+    x = x_max_q - 0.3, y = y_max_q * 0.98,
+    label = sprintf("Core Hub & Bottleneck\n(n = %d)", n_hub_bottleneck),
+    hjust = 1, vjust = 1, size = 3.0, fontface = "bold", color = "#92400E"
+  ) +
+  ggplot2::geom_point(
+    ggplot2::aes(fill = direction, shape = node_role),
+    size = ifelse(node_draw_order$node_role == "Hub & Bottleneck", 3.9, 2.9),
+    color = node_draw_order$role_border,
+    stroke = ifelse(node_draw_order$node_role == "Hub & Bottleneck", 1.2, 0.55),
+    alpha = 0.92
+  ) +
+  ggrepel::geom_label_repel(
+    data = quad_label_df,
+    ggplot2::aes(label = gene_symbol, color = direction),
+    size = 2.85,
+    fontface = ifelse(quad_label_df$node_role == "Hub & Bottleneck", "bold.italic", "italic"),
+    fill = grDevices::adjustcolor("#FFFFFF", alpha.f = 0.78),
+    label.size = NA,
+    label.padding = grid::unit(0.08, "lines"),
+    box.padding = 0.48,
+    point.padding = 0.35,
+    force = 3.5,
+    force_pull = 0.35,
+    min.segment.length = 0.05,
+    segment.color = "#64748B",
+    segment.alpha = 0.7,
+    segment.size = 0.3,
+    max.overlaps = Inf,
+    show.legend = FALSE,
+    seed = 2026
+  ) +
+  ggplot2::scale_fill_manual(
+    name = "Regulasi",
+    values = c("Up-regulated" = col_crimson_b, "Down-regulated" = col_navy_b),
+    guide = ggplot2::guide_legend(
+      order = 1,
+      override.aes = list(shape = 21, size = 3.6, color = "#FFFFFF", stroke = 0.5)
+    )
+  ) +
+  ggplot2::scale_color_manual(
+    values = c("Up-regulated" = col_crimson_b, "Down-regulated" = col_navy_b),
+    guide = "none"
+  ) +
+  ggplot2::scale_shape_manual(
+    name = "Peran",
+    limits = role_levels,
+    values = c("Hub & Bottleneck" = 21, "Hub" = 24, "Bottleneck" = 22, "Perifer" = 21),
+    guide = ggplot2::guide_legend(
+      order = 2,
+      override.aes = list(
+        size = c(3.9, 3.2, 3.2, 2.8),
+        fill = c("#64748B", "#64748B", "#64748B", "#CBD5E1"),
+        color = c(col_amber_b, "#1E293B", "#1E293B", "#475569"),
+        stroke = c(1.2, 0.65, 0.65, 0.55)
+      )
+    )
+  ) +
+  ggplot2::scale_x_continuous(limits = c(0, x_max_q), breaks = seq(0, 20, by = 5)) +
+  ggplot2::scale_y_continuous(limits = c(-25, y_max_q)) +
+  ggplot2::labs(
+    title = "A. Kuadran Sentralitas Degree vs Betweenness (LCC)",
+    subtitle = sprintf(
+      "Garis putus-putus: Q75 Degree = %s | Q75 Betweenness = %s (graf tak berbobot)",
+      gsub("\\.", ",", sprintf("%.2f", q75_degree)),
+      gsub("\\.", ",", sprintf("%.2f", q75_betweenness))
+    ),
+    x = "Sentralitas Derajat (Degree)",
+    y = "Sentralitas Keantaraan (Betweenness)"
+  ) +
+  ggplot2::theme_minimal(base_size = 10.5) +
+  ggplot2::theme(
+    plot.title = ggplot2::element_text(face = "bold", color = col_navy_b, size = 11),
+    plot.subtitle = ggplot2::element_text(size = 8.4, color = "#475569"),
+    legend.position = "bottom",
+    legend.box = "vertical",
+    legend.margin = ggplot2::margin(t = 2),
+    panel.grid.minor = ggplot2::element_blank()
+  )
+
+top10_hubs <- utils::head(top_hubs_df, 10L)
+top10_hubs$gene_symbol <- factor(top10_hubs$gene_symbol, levels = rev(top10_hubs$gene_symbol))
+top10_hubs$direction <- factor(top10_hubs$direction, levels = c("Up-regulated", "Down-regulated"))
+
+p_bar_hub <- ggplot2::ggplot(top10_hubs, ggplot2::aes(x = gene_symbol, y = degree, fill = direction)) +
+  ggplot2::geom_col(width = 0.72, alpha = 0.92) +
+  ggplot2::geom_text(ggplot2::aes(label = degree), hjust = -0.25, size = 2.9, color = "#1E293B", fontface = "bold") +
+  ggplot2::coord_flip() +
+  ggplot2::scale_fill_manual(values = c("Up-regulated" = col_crimson_b, "Down-regulated" = col_navy_b), guide = "none") +
+  ggplot2::scale_y_continuous(limits = c(0, max(top10_hubs$degree) * 1.18), expand = c(0, 0)) +
+  ggplot2::labs(
+    title = "B. Top-10 Gen Hub (Degree Tertinggi)",
+    subtitle = "Merah = Up-regulated, Biru = Down-regulated pada DHF/DSS",
+    x = NULL,
+    y = "Degree"
+  ) +
+  ggplot2::theme_minimal(base_size = 10) +
+  ggplot2::theme(
+    plot.title = ggplot2::element_text(face = "bold", color = col_navy_b, size = 10.5),
+    plot.subtitle = ggplot2::element_text(size = 8.0, color = "#475569"),
+    axis.text.y = ggplot2::element_text(face = "italic", color = "#1E293B", size = 8.8),
+    panel.grid.major.y = ggplot2::element_blank(),
+    panel.grid.minor = ggplot2::element_blank()
+  )
+
+top10_bet <- utils::head(top_bottlenecks_df, 10L)
+top10_bet$gene_symbol <- factor(top10_bet$gene_symbol, levels = rev(top10_bet$gene_symbol))
+top10_bet$direction <- factor(top10_bet$direction, levels = c("Up-regulated", "Down-regulated"))
+
+p_bar_bet <- ggplot2::ggplot(top10_bet, ggplot2::aes(x = gene_symbol, y = betweenness, fill = direction)) +
+  ggplot2::geom_col(width = 0.72, alpha = 0.92) +
+  ggplot2::geom_text(
+    ggplot2::aes(label = gsub("\\.", ",", sprintf("%.1f", betweenness))),
+    hjust = -0.15, size = 2.8, color = "#1E293B", fontface = "bold"
+  ) +
+  ggplot2::coord_flip() +
+  ggplot2::scale_fill_manual(values = c("Up-regulated" = col_crimson_b, "Down-regulated" = col_navy_b), guide = "none") +
+  ggplot2::scale_y_continuous(limits = c(0, max(top10_bet$betweenness) * 1.22), expand = c(0, 0)) +
+  ggplot2::labs(
+    title = "C. Top-10 Gen Bottleneck (Betweenness Tertinggi)",
+    x = NULL,
+    y = "Betweenness Centrality"
+  ) +
+  ggplot2::theme_minimal(base_size = 10) +
+  ggplot2::theme(
+    plot.title = ggplot2::element_text(face = "bold", color = col_navy_b, size = 10.5),
+    axis.text.y = ggplot2::element_text(face = "italic", color = "#1E293B", size = 8.8),
+    panel.grid.major.y = ggplot2::element_blank(),
+    panel.grid.minor = ggplot2::element_blank()
+  )
+
+# Buka perangkat PNG sebelum arrangeGrob agar Rscript non-interaktif tidak membuat Rplots.pdf liar.
+grDevices::png(fig05_path, width = 3780, height = 2100, res = 300, bg = "white")
+tryCatch(
+  {
+    fig05_grob <- gridExtra::arrangeGrob(
+      p_quadrant,
+      gridExtra::arrangeGrob(p_bar_hub, p_bar_bet, ncol = 1),
+      ncol = 2,
+      widths = c(1.32, 1.0),
+      top = grid::textGrob(
+        "Identifikasi Gen Kunci Hub dan Bottleneck pada Jaringan PPI Dengue Berat (GSE94892)",
+        gp = grid::gpar(fontsize = 13, fontface = "bold", col = col_navy_b),
+        x = 0.02, hjust = 0
+      )
+    )
+    grid::grid.newpage()
+    grid::grid.draw(fig05_grob)
+  },
+  finally = grDevices::dev.off()
+)
+
+fig_paths_b <- c(fig04_path, fig05_path)
+stopifnot(all(file.exists(fig_paths_b)), all(file.info(fig_paths_b)$size > 0))
+cat("Bagian B selesai. Grafik 300 DPI tersimpan di:", paste(fig_paths_b, collapse = ", "), "\n")
