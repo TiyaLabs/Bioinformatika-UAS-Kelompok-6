@@ -32,11 +32,27 @@ Seluruh komputasi berat dipisahkan ke skrip lokal [01_preprocessing.R](01_prepro
 
 | Tab Navigasi | Fungsi Utama | Sumber Data `.rds` |
 |---|---|---|
-| `Ringkasan & SDG 3` | Ringkasan metrik kohort, proporsi gen naik/turun, 3 protein paling sentral, panduan baca, glosarium istilah | `deseq_results.rds`, `pca_data.rds`, `ppi_network.rds`, `ppi_hub_summary.rds` |
+| `Ringkasan & SDG 3` | Ringkasan metrik kohort, proporsi gen naik/turun, 3 protein paling sentral, tabel keselarasan SDG 3 & SDG 12, panduan baca, glosarium istilah | `deseq_results.rds`, `pca_data.rds`, `ppi_network.rds`, `ppi_hub_summary.rds` |
 | `Transkriptomik DESeq2` | Slider `|log2FC|`, `padj`, dan Top-N Heatmap; pemilih warna PCA; Volcano Plot (`plotly`); PCA (`plotly`); Clustered Heatmap (`pheatmap`); tabel `DT` + unduh CSV | `deseq_results.rds`, `pca_data.rds`, `heatmap_bundle.rds` |
-| `Jaringan PPI & Hub` | Slider skor `STRING` (400 sampai 900, baku 700), filter peran simpul, slider Top-K, graf interaktif (`visNetwork`) dengan tata letak pra-komputasi, kuadran sentralitas (`plotly`), tabel `DT` + unduh CSV | `ppi_network.rds`, `ppi_hub_summary.rds` |
+| `Jaringan PPI & Hub` | Slider skor `STRING` (400 sampai 900, baku 700), filter peran simpul, slider Top-K, ringkasan simpul/sisi/densitas, graf interaktif (`visNetwork`) dengan tata letak pra-komputasi, kuadran sentralitas (`plotly`) bergaris Q75, tabel `DT` + unduh CSV | `ppi_network.rds`, `ppi_hub_summary.rds` |
 | `Translasi Klinis` | Pemilih 4 sumbu jalur imun dengue, tabel gen kunci per jalur, batas kesimpulan klinis, nilai guna pembelajaran | `ppi_network.rds`, `ppi_hub_summary.rds` |
 | `Sains Terbuka` | Tautan sumber data publik (`GSE94892`, `STRING v12.0`, GitHub), sitasi publikasi asli, pernyataan lisensi, versi R/paket | Statis dan metadata sesi R |
+
+## Tangkapan Layar Aplikasi (`shinyapps.io`)
+
+Tangkapan layar antarmuka **DengueNet Explorer** yang berjalan langsung di `https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/`:
+
+### Tab 1: Ringkasan & SDG 3
+![Tab 1 Ringkasan dan SDG 3](figures/shiny_tab1_ringkasan.png)
+
+### Tab 2: Transkriptomik DESeq2
+![Tab 2 Transkriptomik DESeq2](figures/shiny_tab2_deseq2.png)
+
+### Tab 3: Jaringan PPI & Hub
+![Tab 3 Jaringan PPI dan Hub](figures/shiny_tab3_ppi.png)
+
+### Tab 4: Translasi Klinis
+![Tab 4 Translasi Klinis](figures/shiny_tab4_translasi.png)
 
 ## Struktur Repositori
 
@@ -45,6 +61,7 @@ bioinformatika-uas-kelompok-06/
 ├── README.md                                  # Dokumentasi proyek dan panduan reprodusibilitas
 ├── LICENSE                                    # Lisensi MIT
 ├── .gitignore                                 # Mengecualikan data_raw/, report/, berkas R lokal
+├── .rscignore                                 # Mengecualikan 01_preprocessing.R, data_raw/, figures/, report/ saat deploy Shiny
 ├── 01_preprocessing.R                         # Skrip tunggal prapemrosesan (Bagian A: DESeq2, Bagian B: PPI)
 ├── app.R                                      # Aplikasi R Shiny 5 tab (hanya paket CRAN)
 ├── data_processed/                            # 5 berkas .rds terkompresi xz (total 1.283,4 KB)
@@ -53,15 +70,19 @@ bioinformatika-uas-kelompok-06/
 │   ├── heatmap_bundle.rds                     # Matriks VST Top-100 DEG & metadata klinis
 │   ├── ppi_network.rds                        # Simpul LCC, sisi STRING >= 400, metrik & layout FR
 │   └── ppi_hub_summary.rds                    # Peringkat Top-15 hub/bottleneck, 10 core, 4 sumbu imun
-└── figures/                                   # 5 grafik cetak resolusi 300 DPI
+└── figures/                                   # 5 grafik cetak 300 DPI + 4 tangkapan layar UI Shiny
     ├── fig01_pca_vst.png                      # Plot PCA VST (PC1 45,2%, PC2 15,6%)
     ├── fig02_volcano_deseq2.png               # Volcano Plot (1.032 Up, 1.142 Down)
     ├── fig03_heatmap_top30.png                # Clustered Heatmap Top-30 DEG (Row Z-Score, ward.D2)
     ├── fig04_ppi_network_hubs.png             # Graf PPI LCC (88 simpul, 287 sisi, 10 Core)
-    └── fig05_centrality_hub_bottleneck.png    # Kuadran Degree vs Betweenness & Top-10 Hub/Bottleneck
+    ├── fig05_centrality_hub_bottleneck.png    # Kuadran Degree vs Betweenness & Top-10 Hub/Bottleneck
+    ├── shiny_tab1_ringkasan.png               # Tangkapan layar Tab 1 di shinyapps.io
+    ├── shiny_tab2_deseq2.png                  # Tangkapan layar Tab 2 di shinyapps.io
+    ├── shiny_tab3_ppi.png                     # Tangkapan layar Tab 3 di shinyapps.io
+    └── shiny_tab4_translasi.png               # Tangkapan layar Tab 4 di shinyapps.io
 ```
 
-Berkas mentah unduhan GEO/STRING (`data_raw/`) dan draf laporan internal (`report/`) dikecualikan melalui [.gitignore](.gitignore).
+Berkas mentah unduhan GEO/STRING (`data_raw/`) dan draf laporan internal (`report/`) dikecualikan melalui [.gitignore](.gitignore), sedangkan publikasi `shinyapps.io` dibatasi ke [app.R](app.R) dan `data_processed/` melalui [.rscignore](.rscignore).
 
 ## Lingkungan R dan Daftar Paket
 
@@ -69,7 +90,7 @@ Eksekusi penuh [01_preprocessing.R](01_preprocessing.R) terverifikasi pada **R 4
 
 - **Paket Bioconductor (`01_preprocessing.R`):** `DESeq2` (`1.52.0`), `apeglm` (`1.34.0`), `org.Hs.eg.db` (`3.23.1`), `AnnotationDbi` (`1.74.0`), `STRINGdb` (`2.24.3`).
 - **Paket CRAN (`01_preprocessing.R`):** `igraph` (`2.3.4`), `dplyr` (`1.2.1`), `tidyr` (`1.3.2`), `tibble` (`3.3.1`), `readr` (`2.2.0`), `ggplot2` (`4.0.5`), `ggrepel` (`0.9.8`), `pheatmap` (`1.0.13`), `gridExtra` (`2.3.1`).
-- **Paket CRAN (`app.R`, nol ketergantungan Bioconductor):** `shiny`, `bslib`, `dplyr`, `ggplot2`, `plotly`, `pheatmap`, `DT`, `visNetwork`.
+- **Paket CRAN (`app.R`, nol ketergantungan Bioconductor):** `shiny` (`1.16.0`), `bslib` (`0.12.0`), `dplyr` (`1.2.1`), `ggplot2` (`4.0.5`), `plotly` (`4.12.1`), `pheatmap` (`1.0.13`), `DT` (`0.34.0`), `visNetwork` (`2.1.4`).
 
 ### Instalasi Paket
 

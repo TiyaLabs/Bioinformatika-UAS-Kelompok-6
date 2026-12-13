@@ -1,0 +1,15 @@
+# Kecualikan skrip prapemrosesan Bioconductor, data mentah, grafik statis, dan draf laporan saat deploy ke shinyapps.io
+01_preprocessing.R
+data_raw/
+figures/
+report/
+.git/
+.gitignore
+.Rproj.user/
+.Rhistory
+.RData
+.RDataTmp
+.Ruserdata
+*.Rproj
+README.md
+LICENSE

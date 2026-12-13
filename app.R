@@ -72,10 +72,11 @@ n_ringan <- sum(pca$pca_df$severity_group == "Mild_Dengue")
 
 total_deg <- n_naik + n_turun
 pct_naik  <- if (total_deg > 0) round(100 * n_naik / total_deg) else 50
-kalimat_arah <- if (n_naik >= n_turun)
+kalimat_arah <- if (n_naik >= n_turun) {
   "Lebih banyak gen yang menjadi lebih aktif pada dengue berat daripada yang menurun."
-else
+} else {
   "Lebih banyak gen yang menurun aktivitasnya pada dengue berat daripada yang meningkat."
+}
 
 # Tiga protein paling berpengaruh untuk bagian "Bintang jaringan"
 bintang <- ppi$nodes_df |>
@@ -220,7 +221,7 @@ ui <- page_navbar(
       value_box("Pasien yang dibandingkan", nrow(pca$pca_df),
                 paste(n_berat, "dengue berat dan", n_ringan, "dengue ringan"),
                 theme = value_box_theme(bg = NAVY, fg = "#FFFFFF")),
-      value_box("Gen yang diperiksa", format(nrow(deg), big.mark = "."),
+      value_box("Gen yang diperiksa", format(nrow(deg), big.mark = ".", decimal.mark = ","),
                 "Gen adalah 'resep' tubuh untuk membuat protein",
                 theme = value_box_theme(bg = "#285E7A", fg = "#FFFFFF")),
       value_box("Protein di jaringan", ppi$nodes_df |> nrow(),
@@ -265,7 +266,7 @@ ui <- page_navbar(
 
     div(class = "banner",
       div(class = "bl", "KESIMPULAN"),
-      p("Dari ", strong(format(nrow(deg), big.mark = ".")), " gen yang diperiksa, ",
+      p("Dari ", strong(format(nrow(deg), big.mark = ".", decimal.mark = ",")), " gen yang diperiksa, ",
         strong(total_deg), " berubah bermakna pada dengue berat. Protein ",
         strong(paste(head(core, 3), collapse = ", ")),
         " paling sentral di jaringan, sehingga layak diteliti sebagai kandidat penanda keparahan.")),
@@ -274,6 +275,30 @@ ui <- page_navbar(
       "ini hasil penyaringan menggunakan komputer. Gen-gen ini baru ",
       strong("kandidat"), " dan belum terbukti sebagai tanda peringatan dini.",
       " Hasil ini ", strong("bukan"), " alat untuk mendiagnosis pasien."),
+
+    h3(class = "bagian", "Keselarasan dengan SDGs (SDG 3 dan SDG 12)"),
+    p(class = "sub", "Keterkaitan teknis analisis transkriptomik dan jaringan PPI terhadap target pembangunan berkelanjutan."),
+    tags$table(class = "table table-bordered align-middle",
+      tags$thead(
+        tags$tr(
+          tags$th("Target SDGs"),
+          tags$th("Keterkaitan Teknis"),
+          tags$th("Implementasi di DengueNet Explorer")
+        )
+      ),
+      tags$tbody(
+        tags$tr(
+          tags$td(strong("SDG 3"), br(), "Kehidupan Sehat & Sejahtera (Target 3.3 & 3.d)"),
+          tags$td("Memprioritaskan kandidat penanda molekuler dan protein pengendali imun pembeda dengue berat (DHF/DSS) dari dengue ringan (DF) untuk riset kewaspadaan dini."),
+          tags$td("Eksplorasi interaktif DEG (Tab 2), peringkat hub & bottleneck PPI (Tab 3), serta sintesis 4 sumbu imun dan batasan skrining in silico (Tab 4).")
+        ),
+        tags$tr(
+          tags$td(strong("SDG 12"), br(), "Konsumsi & Produksi Bertanggung Jawab (Sains Terbuka)"),
+          tags$td("Memanfaatkan ulang data publik terverifikasi secara transparan dan reprodusibel tanpa pengulangan biaya sekuensing."),
+          tags$td("Atribusi aksesi final GSE94892, STRING v12.0 (takson 9606), sitasi DOI/PMID asli, lisensi CC BY 4.0 & MIT, serta kode terbuka GitHub (Tab 5).")
+        )
+      )
+    ),
 
     h3(class = "bagian", "Cara membaca analisis ini"),
     p(class = "sub", "Ikuti empat langkah berikut, dari kiri ke kanan pada menu di atas."),
@@ -553,9 +578,14 @@ server <- function(input, output, session) {
     filter(gene_symbol %in% c(sisi()$from_symbol, sisi()$to_symbol)))
 
   output$topologi <- renderUI({
+    nv <- nrow(aktif())
+    ne <- nrow(sisi())
+    dens <- if (nv >= 2L) 2 * ne / (nv * (nv - 1)) else 0
+    dens_txt <- gsub("\\.", ",", sprintf("%.4f", dens))
     div(class = "ringkas-live",
-        "Yang sedang ditampilkan: ", strong(nrow(aktif())), " protein dan ",
-        strong(nrow(sisi())), " hubungan antarprotein.")
+        "Yang sedang ditampilkan: ", strong(nv), " protein, ",
+        strong(ne), " hubungan antarprotein, dan densitas graf ",
+        strong(dens_txt), ".")
   })
 
   output$graf <- renderVisNetwork({
@@ -580,6 +610,8 @@ server <- function(input, output, session) {
 
   output$kuadran <- renderPlotly({
     validate(need(nrow(simpul()) > 0, "Tidak ada protein dengan peran ini."))
+    q_deg <- ppi$graph_stats$q75_degree
+    q_bet <- ppi$graph_stats$q75_betweenness
     plot_ly(simpul(), x = ~degree, y = ~betweenness, color = ~node_role,
             type = "scatter", mode = "markers",
             text = ~paste0(gene_symbol, "<br>Koneksi: ", degree,
@@ -587,7 +619,21 @@ server <- function(input, output, session) {
             hoverinfo = "text") |>
       layout(xaxis = list(title = "Jumlah koneksi (makin ke kanan makin banyak)"),
              yaxis = list(title = "Peran sebagai jembatan (makin ke atas makin sering)"),
-             legend = list(title = list(text = "Peran")))
+             legend = list(title = list(text = "Peran")),
+             shapes = list(
+               list(type = "line", x0 = q_deg, x1 = q_deg, y0 = 0, y1 = 1, yref = "paper",
+                    line = list(dash = "dash", width = 1, color = "#475569")),
+               list(type = "line", x0 = 0, x1 = 1, xref = "paper", y0 = q_bet, y1 = q_bet,
+                    line = list(dash = "dash", width = 1, color = "#475569"))
+             ),
+             annotations = list(
+               list(x = q_deg, y = 1, yref = "paper", text = paste0("Q75 Degree = ", gsub("\\.", ",", sprintf("%.2f", q_deg))),
+                    showarrow = FALSE, xanchor = "left", yanchor = "top", xshift = 4,
+                    font = list(size = 10, color = "#475569")),
+               list(x = 1, xref = "paper", y = q_bet, text = paste0("Q75 Betweenness = ", gsub("\\.", ",", sprintf("%.2f", q_bet))),
+                    showarrow = FALSE, xanchor = "right", yanchor = "bottom", yshift = 4,
+                    font = list(size = 10, color = "#475569"))
+             ))
   })
 
   kolom_ppi <- c("gene_symbol", "degree", "betweenness", "node_role", "log2FoldChange")
