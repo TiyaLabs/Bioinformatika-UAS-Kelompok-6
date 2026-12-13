@@ -1,105 +1,132 @@
-# 🦟 Respons Imun Inang pada Demam Berdarah Dengue
+# Respons Imun Inang pada Demam Berdarah Dengue
 
-**Proyek UAS Bioinformatika, Kelompok 6** · Aplikasi web: **DengueNet Explorer**
+Purwarupa analitik transkriptomik dan jaringan interaksi protein (PPI) **DengueNet Explorer** oleh Kelompok 6 untuk Proyek Ujian Akhir Semester (UAS) Mata Kuliah Bioinformatika, Program Studi S1 Sains Data, FMIPA, Universitas Negeri Surabaya (TA 2026/2027). Aplikasi web interaktif berjalan aktif di **<https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/>**.
 
-Proyek ini membandingkan aktivitas gen pada sel darah pasien **dengue berat vs dengue ringan**, lalu mencari protein yang paling sentral dalam jaringan interaksinya sebagai kandidat penanda keparahan penyakit.
+Proyek ini membandingkan profil ekspresi gen sel mononuklear darah tepi (PBMC) pasien dengue berat (DHF dan DSS) terhadap dengue ringan (DF) dari NCBI GEO (`GSE94892`), lalu memetakan gen diferensial teratas ke jejaring interaksi protein `STRING v12.0` untuk mengidentifikasi protein pengendali utama (*hub* dan *bottleneck*) sebagai kandidat penanda biologis dalam mendukung **SDG 3** (Kehidupan Sehat dan Sejahtera) dan **SDG 12** (Sains Terbuka).
 
-## 🎓 Informasi proyek
+## Identitas Proyek dan Tim (Kelompok 6)
 
-| | |
-|---|---|
-| **Mata kuliah** | Bioinformatika |
-| **Program studi** | S1 Sains Data, FMIPA, Universitas Negeri Surabaya |
-| **Tahun akademik** | 2026/2027 |
-| **Kelompok** | 6 |
-| **Topik** | Respons Imun Inang pada Demam Berdarah Dengue (topik Kelompok 2 pada panduan UAS) |
-| **Target SDGs** | SDG 3 (Kehidupan Sehat dan Sejahtera) dan SDG 12 (sains terbuka) |
-| **Dataset** | NCBI GEO [GSE94892](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE94892) |
-| **Aplikasi daring** | 🚀 <https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/> |
+| Peran | Nama | NIM | Cabang Git | Fokus Kontribusi |
+|---|---|---|---|---|
+| Ketua & Anggota 1 (Bioinformatika) | Aufatir Diaul Haq | 23031554127 | `feat/rnaseq` | Kurasi `GSE94892`, pemodelan `DESeq2`, pemetaan HGNC, 3 `.rds`, `fig01` sampai `fig03` |
+| Anggota 2 (Graf & Jaringan) | Achmad Baharuddin Al Anshory | 23031554008 | `feat/ppi-network` | Jejaring PPI `STRINGdb v12.0` + `igraph`, sentralitas *hub*/*bottleneck*, 2 `.rds`, `fig04` sampai `fig05` |
+| Anggota 3 (R Shiny & Integrasi) | Nurus Shobah Hidayati | 23031554163 | `main` | Aplikasi web interaktif 5 tab (`app.R`), publikasi `shinyapps.io`, lisensi, integrasi laporan |
 
-## 🎯 Pertanyaan penelitian
+- **Topik proyek:** Respons Imun Inang pada Demam Berdarah Dengue (topik studi kasus ke-2 pada Panduan Proyek UAS Bioinformatika)
+- **Repositori GitHub:** <https://github.com/TiyaLabs/Bioinformatika-UAS-Kelompok-6>
+- **Aplikasi daring (`shinyapps.io`):** <https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/>
 
-1. **Gen mana** yang ekspresinya berbeda antara pasien dengue berat dan ringan?
-2. **Protein mana** dari gen-gen tersebut yang menjadi *hub* dan *bottleneck* dalam jaringan interaksi protein (PPI)?
+## Pertanyaan Riset
 
-## ✅ Cakupan sesuai panduan UAS
+1. Pada skala transkriptomik (RNA-Seq), gen apa pada PBMC pasien dengue berat (DHF/DSS) yang berubah ekspresinya secara signifikan (`|log2FC| >= 1`, `padj < 0,05`) dibandingkan pasien dengue ringan (DF)?
+2. Pada skala jaringan interaksi protein (PPI), protein mana yang menduduki peringkat tertinggi sebagai simpul *hub* (*degree*) sekaligus *bottleneck* (*betweenness centrality*) di jejaring `STRING v12.0`?
+3. Pada skala translasi kesehatan (SDG 3), bagaimana penyajian hasil `DESeq2` dan sentralitas PPI di aplikasi R Shiny mendukung eksplorasi kandidat penanda keparahan dengue secara terbuka dan interaktif?
 
-| Komponen wajib | Implementasi di proyek ini | Lokasi |
+## Ringkasan Metodologi dan Hasil Terverifikasi
+
+Seluruh komputasi berat dipisahkan ke skrip lokal [01_preprocessing.R](01_preprocessing.R) dan hasilnya disimpan sebagai lima objek dasar R terkompresi `xz` di `data_processed/` (total `1.283,4 KB` / `1,25 MB`, bebas objek Bioconductor/S4), sehingga [app.R](app.R) memuat cepat di `shinyapps.io`.
+
+1. **Transkriptomik RNA-Seq (`DESeq2`, Bagian A):** dari 39 sampel `GSE94892` (39.376 `GeneID`), 8 kontrol *Other Febrile Illness* (OFI) dikeluarkan dari kontras utama agar kelompok referensi murni mewakili DF. Pada 31 sampel dengue (`24 Severe_Dengue` [9 DHF, 15 DSS] vs `7 Mild_Dengue` [DF]), sebanyak 20.577 gen lolos pra-penyaringan (`count >= 10` pada minimal 7 sampel) dan 19.913 gen terpetakan ke simbol HGNC unik. Pemodelan Binomial Negatif, uji Wald, penyusutan `apeglm`, dan koreksi FDR menghasilkan **2.174 DEG signifikan** (`1.032` *up-regulated*, `1.142` *down-regulated*). PCA berbasis VST (`ntop = 500`) menjelaskan **45,2%** variansi pada PC1 dan **15,6%** pada PC2.
+2. **Jaringan PPI (`STRING v12.0` dan `igraph`, Bagian B):** untuk mencegah graf *hairball*, masukan dibatasi pada **Top 300 DEG** ber-`padj` terkecil (205 naik, 95 turun). Sebanyak **181/300** simbol terpetakan unik 1-ke-1 ke `STRING v12.0` (`60,3%`). *Largest Connected Component* (LCC) pada graf tak berarah bersih (`is_simple = TRUE`, `weights = NA`) mencakup **88 simpul** dan **287 sisi** (97 sisi skor `>= 700`, densitas `0,0750`), dengan **10 gen *Core Hub & Bottleneck*** pada irisan kuartil atas (`Q75 Degree = 10,25`, `Q75 Betweenness = 171,20`): *CEACAM8*, *LTF*, *CTSG*, *ITGAX*, *BCL6*, *CD27*, *SDC1*, *CD79A*, *MZB1*, dan *TNFRSF17*.
+
+## Arsitektur Aplikasi R Shiny (5 Tab)
+
+| Tab Navigasi | Fungsi Utama | Sumber Data `.rds` |
 |---|---|---|
-| Analisis ekspresi diferensial | DESeq2 (Binomial Negatif, uji Wald, koreksi FDR), dengue berat vs ringan | `01_preprocessing.R` |
-| Plot PCA | Pengelompokan pasien dan variansi data, bisa diwarnai menurut keparahan atau subtipe klinis | Menu *Transkriptomik DESeq2* |
-| Volcano plot | Gen signifikan (padj terhadap log2 fold change), ambang bisa diatur | Menu *Transkriptomik DESeq2* |
-| Clustered heatmap | Gen teratas yang terekspresi diferensial | Menu *Transkriptomik DESeq2* |
-| Ekstensi sains data (Pertemuan 13) | Jaringan PPI dengan STRINGdb dan igraph, hub dan bottleneck lewat metrik *degree* dan *betweenness centrality* | `01_preprocessing.R`, menu *Jaringan PPI & Hub* |
-| Aplikasi web interaktif (Pertemuan 14-15) | R Shiny di shinyapps.io, dengan penjelasan yang dibuat mudah dipahami orang awam sebagai media belajar | `app.R` |
-| Etika sains terbuka (SDG 12) | Nomor aksesi, sitasi publikasi asli, dan lisensi data dicantumkan di aplikasi | Menu *Sains Terbuka* |
-| Laporan teknis (PDF) | Pendahuluan, metodologi, interpretasi visual, arsitektur Shiny, simpulan | Folder `laporan/` |
+| `Ringkasan & SDG 3` | Ringkasan metrik kohort, proporsi gen naik/turun, 3 protein paling sentral, panduan baca, glosarium istilah | `deseq_results.rds`, `pca_data.rds`, `ppi_network.rds`, `ppi_hub_summary.rds` |
+| `Transkriptomik DESeq2` | Slider `|log2FC|`, `padj`, dan Top-N Heatmap; pemilih warna PCA; Volcano Plot (`plotly`); PCA (`plotly`); Clustered Heatmap (`pheatmap`); tabel `DT` + unduh CSV | `deseq_results.rds`, `pca_data.rds`, `heatmap_bundle.rds` |
+| `Jaringan PPI & Hub` | Slider skor `STRING` (400 sampai 900, baku 700), filter peran simpul, slider Top-K, graf interaktif (`visNetwork`) dengan tata letak pra-komputasi, kuadran sentralitas (`plotly`), tabel `DT` + unduh CSV | `ppi_network.rds`, `ppi_hub_summary.rds` |
+| `Translasi Klinis` | Pemilih 4 sumbu jalur imun dengue, tabel gen kunci per jalur, batas kesimpulan klinis, nilai guna pembelajaran | `ppi_network.rds`, `ppi_hub_summary.rds` |
+| `Sains Terbuka` | Tautan sumber data publik (`GSE94892`, `STRING v12.0`, GitHub), sitasi publikasi asli, pernyataan lisensi, versi R/paket | Statis dan metadata sesi R |
 
-## 🔬 Alur analisis
-
-Data RNA-Seq GEO GSE94892 ➡️ DESeq2 (gen berubah) ➡️ PCA, volcano plot, heatmap ➡️ jaringan STRING v12.0 ➡️ hub & bottleneck ➡️ aplikasi Shiny.
-
-Komputasi berat dijalankan sekali di `01_preprocessing.R` dan disimpan sebagai `.rds` di `data_processed/`, sehingga aplikasi ringan dan tidak mengalami *timeout* di shinyapps.io.
-
-## 🌐 Isi aplikasi
-
-| Menu | Isi |
-|---|---|
-| 🏠 Ringkasan & SDG 3 | Temuan utama, protein paling berpengaruh, dan panduan cara membaca analisis |
-| 🧬 Transkriptomik DESeq2 | Volcano plot, PCA, heatmap, dan tabel gen yang berubah |
-| 🕸️ Jaringan PPI & Hub | Peta interaksi protein serta peringkat hub dan bottleneck |
-| 🩺 Translasi Klinis | Gen kunci per jalur kekebalan tubuh dan batas kesimpulannya |
-| 🔓 Sains Terbuka | Sumber data, lisensi, dan sitasi |
-
-## 📁 Struktur repositori
+## Struktur Repositori
 
 ```text
-├── app.R                # aplikasi Shiny
-├── 01_preprocessing.R   # DESeq2, PCA, jaringan STRING, hub/bottleneck
-├── data_processed/      # hasil olahan (.rds) yang dibaca aplikasi
-├── figures/             # gambar hasil analisis
-├── laporan/             # laporan akhir: kode knit (.Rmd) dan hasil PDF
-│   ├── laporan.Rmd
-│   └── laporan.pdf
-└── LICENSE
+bioinformatika-uas-kelompok-06/
+├── README.md                                  # Dokumentasi proyek dan panduan reprodusibilitas
+├── LICENSE                                    # Lisensi MIT
+├── .gitignore                                 # Mengecualikan data_raw/, report/, berkas R lokal
+├── 01_preprocessing.R                         # Skrip tunggal prapemrosesan (Bagian A: DESeq2, Bagian B: PPI)
+├── app.R                                      # Aplikasi R Shiny 5 tab (hanya paket CRAN)
+├── data_processed/                            # 5 berkas .rds terkompresi xz (total 1.283,4 KB)
+│   ├── deseq_results.rds                      # Hasil DESeq2 + simbol HGNC unik (19.913 gen)
+│   ├── pca_data.rds                           # Koordinat PCA VST Top-500 & persentase variansi
+│   ├── heatmap_bundle.rds                     # Matriks VST Top-100 DEG & metadata klinis
+│   ├── ppi_network.rds                        # Simpul LCC, sisi STRING >= 400, metrik & layout FR
+│   └── ppi_hub_summary.rds                    # Peringkat Top-15 hub/bottleneck, 10 core, 4 sumbu imun
+└── figures/                                   # 5 grafik cetak resolusi 300 DPI
+    ├── fig01_pca_vst.png                      # Plot PCA VST (PC1 45,2%, PC2 15,6%)
+    ├── fig02_volcano_deseq2.png               # Volcano Plot (1.032 Up, 1.142 Down)
+    ├── fig03_heatmap_top30.png                # Clustered Heatmap Top-30 DEG (Row Z-Score, ward.D2)
+    ├── fig04_ppi_network_hubs.png             # Graf PPI LCC (88 simpul, 287 sisi, 10 Core)
+    └── fig05_centrality_hub_bottleneck.png    # Kuadran Degree vs Betweenness & Top-10 Hub/Bottleneck
 ```
 
-## 📄 Laporan
+Berkas mentah unduhan GEO/STRING (`data_raw/`) dan draf laporan internal (`report/`) dikecualikan melalui [.gitignore](.gitignore).
 
-Laporan teknis lengkap ada di folder [`laporan/`](laporan/):
+## Lingkungan R dan Daftar Paket
 
-- 📕 [`laporan.pdf`](laporan/laporan.pdf): hasil akhir yang siap dibaca
-- 📝 [`laporan.Rmd`](laporan/laporan.Rmd): kode R Markdown untuk membuat ulang PDF dengan *knit* di RStudio
+Eksekusi penuh [01_preprocessing.R](01_preprocessing.R) terverifikasi pada **R 4.6.1** (`x86_64-w64-mingw32`) dengan versi paket berikut:
 
-## 💻 Menjalankan ulang
+- **Paket Bioconductor (`01_preprocessing.R`):** `DESeq2` (`1.52.0`), `apeglm` (`1.34.0`), `org.Hs.eg.db` (`3.23.1`), `AnnotationDbi` (`1.74.0`), `STRINGdb` (`2.24.3`).
+- **Paket CRAN (`01_preprocessing.R`):** `igraph` (`2.3.4`), `dplyr` (`1.2.1`), `tidyr` (`1.3.2`), `tibble` (`3.3.1`), `readr` (`2.2.0`), `ggplot2` (`4.0.5`), `ggrepel` (`0.9.8`), `pheatmap` (`1.0.13`), `gridExtra` (`2.3.1`).
+- **Paket CRAN (`app.R`, nol ketergantungan Bioconductor):** `shiny`, `bslib`, `dplyr`, `ggplot2`, `plotly`, `pheatmap`, `DT`, `visNetwork`.
+
+### Instalasi Paket
 
 ```r
-install.packages(c("shiny", "bslib", "dplyr", "ggplot2",
-                   "plotly", "pheatmap", "DT", "visNetwork"))
-shiny::runApp()   # jalankan dari folder proyek
+# 1. Paket CRAN untuk aplikasi R Shiny (app.R)
+install.packages(c(
+  "shiny", "bslib", "dplyr", "ggplot2",
+  "plotly", "pheatmap", "DT", "visNetwork"
+))
+
+# 2. Tambahan paket CRAN & Bioconductor untuk meregenerasi data dari awal (01_preprocessing.R)
+install.packages(c(
+  "igraph", "tidyr", "tibble", "readr",
+  "ggrepel", "gridExtra", "BiocManager"
+))
+BiocManager::install(c("DESeq2", "apeglm", "org.Hs.eg.db", "AnnotationDbi", "STRINGdb"))
 ```
 
-☁️ Deploy: `rsconnect::deployApp(appName = "denguenet-kelompok6", appFiles = c("app.R", list.files("data_processed", full.names = TRUE)))`
+## Langkah Reprodusibilitas (Dua Tahap)
 
-## ⚠️ Batasan
+Jalankan perintah berikut dari folder akar repositori (`bioinformatika-uas-kelompok-06/`):
 
-Hasilnya penyaringan komputasi (*in silico*): gen dan protein yang muncul hanyalah **kandidat**, belum tervalidasi, dan **bukan alat diagnosis**.
+1. **Tahap 1, regenerasi berkas `.rds` dan grafik 300 DPI (opsional jika ingin mengulang dari data mentah):**
+   ```r
+   source("01_preprocessing.R")
+   ```
+   Atau melalui terminal: `Rscript 01_preprocessing.R`. Skrip akan mengunduh `GSE94892` dan berkas referensi `STRING v12.0` ke `data_raw/` secara idempoten, memverifikasi integritas matriks dan kontrak 5 berkas `.rds` di `data_processed/`, serta menulis 5 grafik ke `figures/`.
 
-## 📚 Sumber data dan sitasi
+2. **Tahap 2, menjalankan aplikasi R Shiny secara lokal:**
+   ```r
+   shiny::runApp()
+   ```
+   Untuk publikasi selektif ke `shinyapps.io` tanpa menyertakan `data_raw/`, `figures/`, atau `report/`:
+   ```r
+   rsconnect::deployApp(
+     appName = "denguenet-kelompok6",
+     appFiles = c("app.R", list.files("data_processed", full.names = TRUE))
+   )
+   ```
 
-- 🧪 NCBI GEO [GSE94892](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE94892)
-- 🔗 [STRING v12.0](https://string-db.org) (CC BY 4.0)
-- 📖 Banerjee, A., et al. (2017). *Translational Research*, 186, 62-78.e9. [doi:10.1016/j.trsl.2017.06.007](https://doi.org/10.1016/j.trsl.2017.06.007)
-- 📖 Szklarczyk, D., et al. (2023). *Nucleic Acids Research*, 51(D1), D638-D646. [doi:10.1093/nar/gkac1000](https://doi.org/10.1093/nar/gkac1000)
+## Sumber Data Publik, Sitasi, dan Lisensi (SDG 12)
 
-## 👥 Anggota Kelompok 6
+| Sumber / Metode | Pengenal / Versi | Lisensi | Tautan Resmi |
+|---|---|---|---|
+| Dataset RNA-Seq PBMC Dengue | `GSE94892` (`GRCh38.p13` raw integer counts + `series_matrix`) | Domain publik NCBI GEO | [NCBI GEO GSE94892](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE94892) |
+| Jejaring Interaksi Protein | `STRING v12.0` (`Homo sapiens`, takson `9606`, `network_type = "full"`) | CC BY 4.0 | [STRING-db](https://string-db.org) |
+| Kode Sumber Proyek | Repositori Kelompok 6 | MIT License | [LICENSE](LICENSE) |
 
-| Nama | NIM |
-|---|---|
-| 👩‍🔬 Nurus Shobah Hidayati | 23031554163 |
-| 👨‍🏫 Achmad Baharuddin A | 23031554008 |
-| 👨‍💻 Aufatir Diaul Haq | 23031554127 |
+**Sitasi rujukan ilmiah:**
 
-## 📜 Lisensi
+- Banerjee, A., Shukla, S., Pandey, A. D., Goswami, S., Bandyopadhyay, B., Ramachandran, V., et al. (2017). RNA-Seq analysis of peripheral blood mononuclear cells reveals unique transcriptional signatures associated with disease progression in dengue patients. *Translational Research*, 186, 62-78.e9. <https://doi.org/10.1016/j.trsl.2017.06.007> (PMID: `28683259`)
+- Csardi, G., & Nepusz, T. (2006). The igraph software package for complex network research. *InterJournal*, Complex Systems, 1695. <https://igraph.org>
+- Love, M. I., Huber, W., & Anders, S. (2014). Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2. *Genome Biology*, 15(12), 550. <https://doi.org/10.1186/s13059-014-0550-8> (PMID: `25516281`)
+- Szklarczyk, D., Kirsch, R., Koutrouli, M., Nastou, K., Mehryary, F., Hachilif, R., et al. (2023). The STRING database in 2023: protein-protein association networks and functional enrichment analyses for any sequenced genome of interest. *Nucleic Acids Research*, 51(D1), D638-D646. <https://doi.org/10.1093/nar/gkac1000> (PMID: `36370105`)
+- Zhu, A., Ibrahim, J. G., & Love, M. I. (2019). Heavy-tailed prior distributions for sequence count data: removing the noise and preserving large differences. *Bioinformatics*, 35(12), 2084-2092. <https://doi.org/10.1093/bioinformatics/bty895>
 
-Kode dirilis di bawah [Lisensi MIT](LICENSE).
+## Batasan Penelitian
+
+Seluruh gen diferensial dan protein pengendali jaringan pada proyek ini merupakan kandidat hasil penyaringan komputasi (*in silico*) dari data PBMC campuran tanpa dekonvolusi sel tunggal, bukan alat diagnosis klinis siap pakai. Validasi laboratorium (seperti qRT-PCR) pada kohort pasien independen masih diperlukan sebelum penerapan klinis.
