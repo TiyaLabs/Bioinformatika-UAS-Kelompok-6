@@ -1,6 +1,6 @@
 # Respons Imun Inang pada Demam Berdarah Dengue
 
-Purwarupa analitik transkriptomik dan jaringan interaksi protein (PPI) **DengueNet Explorer** oleh Kelompok 6 untuk Proyek Ujian Akhir Semester (UAS) Mata Kuliah Bioinformatika, Program Studi S1 Sains Data, FMIPA, Universitas Negeri Surabaya (TA 2026/2027). Aplikasi web interaktif berjalan aktif di **<https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/>**.
+Purwarupa analitik transkriptomik dan jaringan interaksi protein (PPI) **DengueNet Explorer** oleh Kelompok 6 untuk Proyek Ujian Akhir Semester (UAS) Mata Kuliah Bioinformatika, Program Studi S1 Sains Data, FMIPA, Universitas Negeri Surabaya (TA 2026/2027).
 
 Proyek ini membandingkan profil ekspresi gen sel mononuklear darah tepi (PBMC) pasien dengue berat (DHF dan DSS) terhadap dengue ringan (DF) dari NCBI GEO (`GSE94892`), lalu memetakan gen diferensial teratas ke jejaring interaksi protein `STRING v12.0` untuk mengidentifikasi protein pengendali utama (*hub* dan *bottleneck*) sebagai kandidat penanda biologis dalam mendukung **SDG 3** (Kehidupan Sehat dan Sejahtera) dan **SDG 12** (Sains Terbuka).
 
@@ -12,8 +12,7 @@ Proyek ini membandingkan profil ekspresi gen sel mononuklear darah tepi (PBMC) p
 | Anggota 2 (Graf & Jaringan) | Achmad Baharuddin Al Anshory | 23031554008 | `feat/ppi-network` | Jejaring PPI `STRINGdb v12.0` + `igraph`, sentralitas *hub*/*bottleneck*, 2 `.rds`, `fig04` sampai `fig05` |
 | Anggota 3 (R Shiny & Integrasi) | Nurus Shobah Hidayati | 23031554163 | `main` | Aplikasi web interaktif 5 tab (`app.R`), publikasi `shinyapps.io`, lisensi, integrasi laporan |
 
-- **Topik proyek:** Respons Imun Inang pada Demam Berdarah Dengue (topik studi kasus ke-2 pada Panduan Proyek UAS Bioinformatika)
-- **Repositori GitHub:** <https://github.com/TiyaLabs/Bioinformatika-UAS-Kelompok-6>
+- **Topik proyek:** Respons Imun Inang pada Demam Berdarah Dengue
 - **Aplikasi daring (`shinyapps.io`):** <https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/>
 
 ## Pertanyaan Riset
