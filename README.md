@@ -13,7 +13,7 @@ Proyek ini membandingkan profil ekspresi gen sel mononuklear darah tepi (PBMC) p
 | Anggota 3 (R Shiny & Integrasi) | Nurus Shobah Hidayati | 23031554163 | `main` | Aplikasi web interaktif 5 tab (`app.R`), publikasi `shinyapps.io`, lisensi, integrasi laporan |
 
 - **Topik proyek:** Respons Imun Inang pada Demam Berdarah Dengue
-- **Aplikasi daring (`shinyapps.io`):** <https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/>
+- **Aplikasi daring (`shinyapps.io`):** <https://bioinfo-kel6.shinyapps.io/denguenet-kelompok6/>
 
 ## Pertanyaan Riset
 
@@ -40,7 +40,7 @@ Seluruh komputasi berat dipisahkan ke skrip lokal [01_preprocessing.R](01_prepro
 
 ## Tangkapan Layar Aplikasi (`shinyapps.io`)
 
-Tangkapan layar antarmuka **DengueNet Explorer** yang berjalan langsung di `https://kelompok6-bioinfo.shinyapps.io/denguenet-kelompok6/`:
+Tangkapan layar antarmuka **DengueNet Explorer** yang berjalan langsung di `https://bioinfo-kel6.shinyapps.io/denguenet-kelompok6/`:
 
 ### Tab 1: Ringkasan & SDG 3
 ![Tab 1 Ringkasan dan SDG 3](figures/shiny_tab1_ringkasan.png)
